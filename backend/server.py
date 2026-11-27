@@ -12,27 +12,39 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 ENV_FILE = BASE_DIR / ".env"
 
-# Run from this folder so "app" can be imported and sqlite:///./smartskin.db lands in backend/
+
 os.chdir(BASE_DIR)
 sys.path.insert(0, str(BASE_DIR))
 
 
 def use_venv_python() -> None:
-    """If a .venv folder exists, run this script with the venv's Python so no activation is needed."""
-    venv_dir = BASE_DIR / ".venv"
-    venv_python = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    if not venv_python.exists() or Path(sys.prefix).resolve() == venv_dir.resolve():
-        return  # no venv, or we are already running inside it
+    """Relaunch this script using the project's virtual environment Python."""
     import subprocess
 
-    print("[server] Using the Python from .venv")
-    proc = subprocess.Popen([str(venv_python), str(Path(__file__).resolve()), *sys.argv[1:]])
-    while True:
-        try:
-            sys.exit(proc.wait())
-        except KeyboardInterrupt:
-            continue  # Ctrl+C also reaches the child; wait for it to shut down cleanly
+    venv_dir = BASE_DIR / ".venv"
+    venv_python = venv_dir / (
+        "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    )
 
+    if (
+        not venv_python.is_file()
+        or Path(sys.prefix).resolve() == venv_dir.resolve()
+    ):
+        return
+
+    print("[server] Using the Python from .venv")
+
+    process = subprocess.Popen(
+        [str(venv_python), str(Path(__file__).resolve()), *sys.argv[1:]]
+    )
+
+    while process.poll() is None:
+        try:
+            process.wait()
+        except KeyboardInterrupt:
+            continue
+
+    sys.exit(process.returncode)
 
 def _read_text(path: Path) -> str:
     """Read a text file, tolerating the UTF-16/BOM files that Windows tools sometimes create."""
@@ -56,7 +68,7 @@ def load_env_file() -> None:
         key, value = key.strip(), value.strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
-        if value != "":  # blank values stay unset so the defaults apply
+        if value != "":  
             os.environ.setdefault(key, value)
 
 
@@ -68,7 +80,7 @@ def ensure_secret_key() -> None:
     existing = _read_text(ENV_FILE) if ENV_FILE.exists() else ""
     if existing and not existing.endswith("\n"):
         existing += "\n"
-    # Rewrite the whole file as plain UTF-8 (this also repairs files saved as UTF-16 by Windows tools)
+    
     ENV_FILE.write_text(
         existing
         + "# Generated automatically on first run. Keep it secret; changing it logs everyone out.\n"
