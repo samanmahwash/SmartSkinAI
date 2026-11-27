@@ -1,0 +1,71 @@
+import os
+import tempfile
+
+# Must be set before the app is imported.
+_tmp = tempfile.mkdtemp()
+os.environ["SMARTSKIN_DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
+os.environ["SMARTSKIN_SECRET_KEY"] = "test-secret-key-for-pytest-only-0123456789"
+os.environ["SMARTSKIN_ADMIN_EMAIL"] = "admin@smartskin.ai"
+os.environ["SMARTSKIN_ADMIN_PASSWORD"] = "AdminPass123"
+os.environ["SMARTSKIN_REQUIRE_EMAIL_VERIFICATION"] = "true"
+os.environ["SMARTSKIN_SMTP_HOST"] = ""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+@pytest.fixture(scope="session")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture()
+def user_token(client):
+    import uuid
+
+    email = f"u{uuid.uuid4().hex[:8]}@example.com"
+    r = client.post("/api/auth/register", json={"name": "Sara Ahmed", "email": email, "password": "Password123"})
+    assert r.status_code == 201, r.text
+    assert verify_email_for(client, email).status_code == 303
+    login = client.post("/api/auth/login", json={"email": email, "password": "Password123"})
+    assert login.status_code == 200, login.text
+    return login.json()["accessToken"], email
+
+
+@pytest.fixture()
+def admin_headers(client):
+    r = client.post("/api/auth/login", json={"email": "admin@smartskin.ai", "password": "AdminPass123"})
+    assert r.status_code == 200, r.text
+    return _auth(r.json()["accessToken"])
+
+
+SENT: list[dict] = []
+
+
+@pytest.fixture(autouse=True)
+def capture_emails(monkeypatch):
+    """Replace the real email sender; keep (to, link) so tests can click the link."""
+    SENT.clear()
+    monkeypatch.setattr("app.routers.auth.RESEND_COOLDOWN_SECONDS", 0)
+    monkeypatch.setattr(
+        "app.routers.auth.send_verification_email",
+        lambda to, name, link: SENT.append({"to": to, "name": name, "link": link}),
+    )
+    yield
+
+
+def verify_email_for(client, email: str):
+    """Open the most recent verification link sent to this address."""
+    from urllib.parse import urlparse
+
+    mails = [m for m in SENT if m["to"] == email]
+    assert mails, f"no verification email was sent to {email}"
+    u = urlparse(mails[-1]["link"])
+    return client.get(f"{u.path}?{u.query}", follow_redirects=False)
