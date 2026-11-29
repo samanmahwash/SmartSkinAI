@@ -40,7 +40,6 @@ class _ListFieldsMixin(BaseModel):
         return _clean_list(v)
 
 
-# ---------- Responses ----------
 class UserOut(CamelModel):
     id: str
     name: str
@@ -59,14 +58,16 @@ class UserOut(CamelModel):
     onboarding_completed: bool
     is_active: bool
     email_verified: bool = True
-    created_at: str  # YYYY-MM-DD, same as the frontend
+    created_at: str
 
     @field_validator("created_at", mode="before")
     @classmethod
-    def _date_only(cls, v):
-        return v.date().isoformat() if isinstance(v, datetime) else v
-
-
+    def format_created_at(cls, value):
+        """Convert datetime values into YYYY-MM-DD strings."""
+        if isinstance(value, datetime):
+            return value.date().isoformat()
+        return value
+    
 class TokenOut(CamelModel):
     access_token: str
     token_type: str = "bearer"
