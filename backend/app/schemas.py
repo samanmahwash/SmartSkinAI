@@ -1,176 +1,489 @@
-"""Pydantic schemas. JSON field names are camelCase to match the React `UserProfile` type."""
+
+"""Functional request validation and response formatting for SmartSkinAI."""
+
+import re
 from datetime import datetime
-from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
-from pydantic.alias_generators import to_camel
-
-SkinType = Literal["Oily", "Dry", "Combination", "Normal", "Sensitive", "Not sure"]
-SensitivityLevel = Literal["Sensitive", "Not sensitive", "Unsure"]
+from fastapi import HTTPException
 
 
-class CamelModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
+# ---------- Allowed values ----------
+
+SKIN_TYPES = (
+    "Oily",
+    "Dry",
+    "Combination",
+    "Normal",
+    "Sensitive",
+    "Not sure",
+)
+
+SENSITIVITY_LEVELS = (
+    "Sensitive",
+    "Not sensitive",
+    "Unsure",
+)
+
+USER_ROLES = ("user", "admin")
+
+LIST_FIELDS = (
+    "concerns",
+    "skincare_goals",
+    "routine_steps",
+    "sensitivities",
+    "preferences",
+)
 
 
-def _clean_list(values: list[str]) -> list[str]:
-    """Trim, drop blanks, de-duplicate (case-insensitive) while keeping order."""
-    seen, out = set(), []
-    for v in values:
-        v = v.strip()
-        if v and v.lower() not in seen:
-            seen.add(v.lower())
-            out.append(v)
-    return out
+# ---------- General helpers ----------
+
+def to_camel(value):
+    """Convert snake_case field names to camelCase."""
+    parts = value.split("_")
+    return parts[0] + "".join(part.capitalize() for part in parts[1:])
 
 
-ShortStr = Field(max_length=80)
+def get_field(data, field, default=None):
+    """Read either snake_case or camelCase input."""
+    if field in data:
+        return data[field]
+
+    camel_name = to_camel(field)
+    if camel_name in data:
+        return data[camel_name]
+
+    return default
 
 
-class _ListFieldsMixin(BaseModel):
-    @field_validator("concerns", "skincare_goals", "routine_steps", "sensitivities", "preferences", check_fields=False)
-    @classmethod
-    def _lists(cls, v):
-        if v is None:
-            return v
-        if len(v) > 30:
-            raise ValueError("too many items (max 30)")
-        if any(len(x) > 80 for x in v):
-            raise ValueError("each item must be at most 80 characters")
-        return _clean_list(v)
+def raise_validation_error(field, message):
+    """Raise a FastAPI validation error."""
+    raise HTTPException(
+        status_code=422,
+        detail={
+            "field": to_camel(field),
+            "message": message,
+        },
+    )
 
 
-class UserOut(CamelModel):
-    id: str
-    name: str
-    email: str
-    role: Literal["user", "admin"]
-    age_range: str
-    bio: str | None = None
-    skin_type: SkinType
-    sensitivity_level: SensitivityLevel | None = None
-    concerns: list[str]
-    skincare_goals: list[str]
-    routine_steps: list[str]
-    sensitivities: list[str]
-    preferences: list[str]
-    notifications_enabled: bool
-    onboarding_completed: bool
-    is_active: bool
-    email_verified: bool = True
-    created_at: str
+def validate_string(value, field, required=True, minimum=0, maximum=None, strip=True):
+    """Validate and normalize a string."""
+    if value is None:
+        if required:
+            raise_validation_error(field, "Field is required")
+        return None
 
-    @field_validator("created_at", mode="before")
-    @classmethod
-    def format_created_at(cls, value):
-        """Convert datetime values into YYYY-MM-DD strings."""
-        if isinstance(value, datetime):
-            return value.date().isoformat()
-        return value
-    
-class TokenOut(CamelModel):
-    access_token: str
-    token_type: str = "bearer"
-    user: UserOut
+    if not isinstance(value, str):
+        raise_validation_error(field, "Value must be a string")
+
+    if strip:
+        value = value.strip()
+
+    if required and not value.strip():
+        raise_validation_error(field, "Field must not be blank")
+
+    if len(value) < minimum:
+        raise_validation_error(
+            field,
+            f"Minimum length is {minimum} characters",
+        )
+
+    if maximum is not None and len(value) > maximum:
+        raise_validation_error(
+            field,
+            f"Maximum length is {maximum} characters",
+        )
+
+    return value
 
 
-# ---------- Requests ----------
-class RegisterIn(CamelModel):
-    name: str = Field(min_length=1, max_length=100)
-    email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
-    skin_type: SkinType = "Not sure"
-    sensitivity_level: SensitivityLevel = "Unsure"
+def validate_email(value):
+    """Validate an email address."""
+    value = validate_string(value, "email", maximum=254)
 
-    @field_validator("name")
-    @classmethod
-    def _strip(cls, v):
-        v = v.strip()
-        if not v:
-            raise ValueError("name must not be blank")
-        return v
+    pattern = r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
+
+    if not re.fullmatch(pattern, value):
+        raise_validation_error("email", "Invalid email address")
+
+    return value
 
 
-class LoginIn(CamelModel):
-    email: EmailStr
-    password: str = Field(min_length=1, max_length=128)
+def validate_choice(value, field, allowed, required=True):
+    """Validate a value against an allowed set."""
+    if value is None and not required:
+        return None
+
+    if value not in allowed:
+        raise_validation_error(
+            field,
+            f"Value must be one of: {', '.join(allowed)}",
+        )
+
+    return value
 
 
-class ChangePasswordIn(CamelModel):
-    current_password: str
-    new_password: str = Field(min_length=8, max_length=128)
+def validate_new_password(value, field):
+    """Validate a password being created. Not stripped; bcrypt only accepts 72 bytes."""
+    value = validate_string(value, field, minimum=8, maximum=128, strip=False)
+
+    if len(value.encode("utf-8")) > 72:
+        raise_validation_error(field, "Password must be at most 72 bytes")
+
+    return value
 
 
-class ProfileUpdate(_ListFieldsMixin, CamelModel):
-    """Partial update: only fields that are sent get changed."""
+def validate_boolean(value, field):
+    """Validate a boolean without accepting integers."""
+    if not isinstance(value, bool):
+        raise_validation_error(field, "Value must be a boolean")
 
-    name: str | None = Field(default=None, min_length=1, max_length=100)
-    age_range: str | None = Field(default=None, max_length=20)
-    bio: str | None = Field(default=None, max_length=500)
-    skin_type: SkinType | None = None
-    sensitivity_level: SensitivityLevel | None = None
-    concerns: list[str] | None = None
-    skincare_goals: list[str] | None = None
-    routine_steps: list[str] | None = None
-    sensitivities: list[str] | None = None
-    preferences: list[str] | None = None
-    notifications_enabled: bool | None = None
+    return value
 
 
-class OnboardingIn(_ListFieldsMixin, CamelModel):
-    """Full onboarding wizard submission. Marks onboarding as completed."""
+# ---------- List validation ----------
 
-    age_range: str = Field(max_length=20)
-    skin_type: SkinType
-    sensitivity_level: SensitivityLevel = "Unsure"
-    concerns: list[str] = []
-    skincare_goals: list[str] = []
-    routine_steps: list[str] = []
-    sensitivities: list[str] = []
-    preferences: list[str] = []
+def clean_list(values, field="list"):
+    """Trim, remove blanks and deduplicate while preserving order."""
+    if not isinstance(values, list):
+        raise_validation_error(field, "Value must be a list")
 
+    if len(values) > 30:
+        raise_validation_error(field, "Too many items (maximum 30)")
 
-class ResendVerificationIn(CamelModel):
-    email: EmailStr
+    seen = set()
+    output = []
 
+    for value in values:
+        if not isinstance(value, str):
+            raise_validation_error(field, "Every item must be a string")
 
-class MessageOut(CamelModel):
-    message: str
+        value = value.strip()
 
+        if len(value) > 80:
+            raise_validation_error(
+                field,
+                "Each item must be at most 80 characters",
+            )
 
-class StatusIn(CamelModel):
-    is_active: bool
+        if value and value.lower() not in seen:
+            seen.add(value.lower())
+            output.append(value)
 
-
-# ---------- Profiling output ----------
-class ProfileSummaryOut(CamelModel):
-    completion_percent: int
-    missing_sections: list[str]
-    tags: list[str]
-    focus_areas: list[str]
-    ingredient_rules: dict
-    ml_features: dict
+    return output
 
 
-class RegisterOut(CamelModel):
-    """Sign-up result. When email verification is required there is no token: the user must open the emailed link first."""
+# ---------- Request validation ----------
 
-    message: str
-    email: str
-    verification_required: bool
-    access_token: str | None = None
-    token_type: str = "bearer"
-    user: UserOut | None = None
+def validate_register(data):
+    """Validate registration input."""
+    if not isinstance(data, dict):
+        raise_validation_error("body", "Request body must be an object")
+
+    name = validate_string(
+        get_field(data, "name"),
+        "name",
+        minimum=1,
+        maximum=100,
+    )
+
+    email = validate_email(get_field(data, "email"))
+
+    password = validate_new_password(get_field(data, "password"), "password")
+
+    skin_type = validate_choice(
+        get_field(data, "skin_type", "Not sure"),
+        "skin_type",
+        SKIN_TYPES,
+    )
+
+    sensitivity_level = validate_choice(
+        get_field(data, "sensitivity_level", "Unsure"),
+        "sensitivity_level",
+        SENSITIVITY_LEVELS,
+    )
+
+    return {
+        "name": name,
+        "email": email,
+        "password": password,
+        "skin_type": skin_type,
+        "sensitivity_level": sensitivity_level,
+    }
 
 
-class UserListOut(CamelModel):
-    total: int
-    items: list[UserOut]
+def validate_login(data):
+    """Validate login input."""
+    if not isinstance(data, dict):
+        raise_validation_error("body", "Request body must be an object")
+
+    return {
+        "email": validate_email(get_field(data, "email")),
+        "password": validate_string(
+            get_field(data, "password"),
+            "password",
+            minimum=1,
+            maximum=128,
+            strip=False,
+        ),
+    }
 
 
-class AdminStatsOut(CamelModel):
-    total_users: int
-    active_users: int
-    onboarding_completed: int
-    by_skin_type: dict[str, int]
-    avg_completion_percent: float
+def validate_password_change(data):
+    """Validate password change input."""
+    if not isinstance(data, dict):
+        raise_validation_error("body", "Request body must be an object")
+
+    return {
+        "current_password": validate_string(
+            get_field(data, "current_password"),
+            "current_password",
+            maximum=128,
+            strip=False,
+        ),
+        "new_password": validate_new_password(
+            get_field(data, "new_password"),
+            "new_password",
+        ),
+    }
+
+
+def validate_profile_update(data):
+    """Validate only the profile fields supplied by the client."""
+    if not isinstance(data, dict):
+        raise_validation_error("body", "Request body must be an object")
+
+    output = {}
+
+    string_fields = {
+        "name": (1, 100),
+        "age_range": (0, 20),
+        "bio": (0, 500),
+    }
+
+    for field, (minimum, maximum) in string_fields.items():
+        key_present = field in data or to_camel(field) in data
+
+        if not key_present:
+            continue
+
+        value = get_field(data, field)
+
+        if field == "name" and value is None:
+            raise_validation_error(field, "Name cannot be null")
+
+        output[field] = validate_string(
+            value,
+            field,
+            required=False,
+            minimum=minimum,
+            maximum=maximum,
+        )
+
+    for field, allowed in (
+        ("skin_type", SKIN_TYPES),
+        ("sensitivity_level", SENSITIVITY_LEVELS),
+    ):
+        key_present = field in data or to_camel(field) in data
+
+        if key_present:
+            output[field] = validate_choice(
+                get_field(data, field),
+                field,
+                allowed,
+                required=False,
+            )
+
+    for field in LIST_FIELDS:
+        key_present = field in data or to_camel(field) in data
+
+        if key_present:
+            value = get_field(data, field)
+            output[field] = [] if value is None else clean_list(value, field)
+
+    if (
+        "notifications_enabled" in data
+        or "notificationsEnabled" in data
+    ):
+        output["notifications_enabled"] = validate_boolean(
+            get_field(data, "notifications_enabled"),
+            "notifications_enabled",
+        )
+
+    return output
+
+
+def validate_onboarding(data):
+    """Validate full onboarding submission."""
+    if not isinstance(data, dict):
+        raise_validation_error("body", "Request body must be an object")
+
+    age_range = validate_string(
+        get_field(data, "age_range"),
+        "age_range",
+        maximum=20,
+    )
+
+    skin_type = validate_choice(
+        get_field(data, "skin_type"),
+        "skin_type",
+        SKIN_TYPES,
+    )
+
+    sensitivity_level = validate_choice(
+        get_field(data, "sensitivity_level", "Unsure"),
+        "sensitivity_level",
+        SENSITIVITY_LEVELS,
+    )
+
+    output = {
+        "age_range": age_range,
+        "skin_type": skin_type,
+        "sensitivity_level": sensitivity_level,
+    }
+
+    for field in LIST_FIELDS:
+        value = get_field(data, field, [])
+
+        if value is None:
+            raise_validation_error(field, "Value cannot be null")
+
+        output[field] = clean_list(value, field)
+
+    return output
+
+
+def validate_resend_verification(data):
+    """Validate email verification resend input."""
+    if not isinstance(data, dict):
+        raise_validation_error("body", "Request body must be an object")
+
+    return {
+        "email": validate_email(get_field(data, "email")),
+    }
+
+
+def validate_status(data):
+    """Validate account status input."""
+    if not isinstance(data, dict):
+        raise_validation_error("body", "Request body must be an object")
+
+    return {
+        "is_active": validate_boolean(
+            get_field(data, "is_active"),
+            "is_active",
+        ),
+    }
+
+
+# ---------- Response formatting ----------
+
+def format_created_at(value):
+    """Convert datetime values into YYYY-MM-DD strings."""
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+
+    if isinstance(value, str):
+        return value[:10]
+
+    return value
+
+
+def format_user(user):
+    """Format a database user record for the React frontend."""
+    return {
+        "id": user["id"],
+        "name": user["name"],
+        "email": user["email"],
+        "role": user["role"],
+        "ageRange": user.get("age_range", ""),
+        "bio": user.get("bio"),
+        "skinType": user.get("skin_type", "Not sure"),
+        "sensitivityLevel": user.get("sensitivity_level"),
+        "concerns": user.get("concerns") or [],
+        "skincareGoals": user.get("skincare_goals") or [],
+        "routineSteps": user.get("routine_steps") or [],
+        "sensitivities": user.get("sensitivities") or [],
+        "preferences": user.get("preferences") or [],
+        "notificationsEnabled": user.get("notifications_enabled", True),
+        "onboardingCompleted": user.get("onboarding_completed", False),
+        "isActive": user.get("is_active", True),
+        "emailVerified": user.get("email_verified", True),
+        "createdAt": format_created_at(user.get("created_at")),
+    }
+
+
+def format_token(access_token, user):
+    """Format an authentication token response."""
+    return {
+        "accessToken": access_token,
+        "tokenType": "bearer",
+        "user": format_user(user),
+    }
+
+
+def format_message(message):
+    """Format a simple message response."""
+    return {"message": message}
+
+
+def format_profile_summary(
+    completion_percent,
+    missing_sections,
+    tags,
+    focus_areas,
+    ingredient_rules,
+    ml_features,
+):
+    """Format profiling summary response."""
+    return {
+        "completionPercent": completion_percent,
+        "missingSections": missing_sections,
+        "tags": tags,
+        "focusAreas": focus_areas,
+        "ingredientRules": ingredient_rules,
+        "mlFeatures": ml_features,
+    }
+
+
+def format_register_response(
+    message,
+    email,
+    verification_required,
+    access_token=None,
+    user=None,
+):
+    """Format registration response."""
+    return {
+        "message": message,
+        "email": email,
+        "verificationRequired": verification_required,
+        "accessToken": access_token,
+        "tokenType": "bearer",
+        "user": format_user(user) if user is not None else None,
+    }
+
+
+def format_user_list(total, items):
+    """Format paginated user list response."""
+    return {
+        "total": total,
+        "items": [format_user(user) for user in items],
+    }
+
+
+def format_admin_stats(
+    total_users,
+    active_users,
+    onboarding_completed,
+    by_skin_type,
+    avg_completion_percent,
+):
+    """Format admin statistics response."""
+    return {
+        "totalUsers": total_users,
+        "activeUsers": active_users,
+        "onboardingCompleted": onboarding_completed,
+        "bySkinType": by_skin_type,
+        "avgCompletionPercent": avg_completion_percent,
+    }
