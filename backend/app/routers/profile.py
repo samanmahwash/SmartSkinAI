@@ -1,49 +1,54 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from .. import profiling
+from ..crud import delete_user, update_user
 from ..database import get_db
 from ..deps import get_current_user
-from ..models import User
-from ..schemas import OnboardingIn, ProfileSummaryOut, ProfileUpdate, UserOut
+from ..schemas import (
+    format_profile_summary,
+    format_user,
+    validate_onboarding,
+    validate_profile_update,
+)
 
 router = APIRouter(prefix="/profile", tags=["profile"])
 
-
-@router.get("", response_model=UserOut)
-def get_profile(user: User = Depends(get_current_user)):
-    return user
+# These columns are not nullable, so a null sent by the client is ignored.
+NON_NULLABLE_FIELDS = ("name", "skin_type", "age_range", "notifications_enabled")
 
 
-@router.patch("", response_model=UserOut)
-def update_profile(body: ProfileUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    # exclude_unset: only fields the client actually sent are changed.
-    for field, value in body.model_dump(exclude_unset=True).items():
-        if value is None and field in ("name", "skin_type", "age_range", "notifications_enabled"):
-            continue  # these columns are not nullable
-        setattr(user, field, value)
-    db.commit()
-    return user
+@router.get("")
+def get_profile(user: dict = Depends(get_current_user)):
+    return format_user(user)
 
 
-@router.post("/onboarding", response_model=UserOut)
-def complete_onboarding(body: OnboardingIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    for field, value in body.model_dump().items():
-        setattr(user, field, value)
-    user.onboarding_completed = True
-    db.commit()
-    return user
+@router.patch("")
+def update_profile(data: dict = Body(...), user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    # Only fields the client actually sent are validated and changed.
+    changes = {
+        field: value
+        for field, value in validate_profile_update(data).items()
+        if not (value is None and field in NON_NULLABLE_FIELDS)
+    }
+    return format_user(update_user(db, user["id"], changes))
 
 
-@router.get("/summary", response_model=ProfileSummaryOut)
-def profile_summary(user: User = Depends(get_current_user)):
+@router.post("/onboarding")
+def complete_onboarding(data: dict = Body(...), user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    changes = validate_onboarding(data)
+    changes["onboarding_completed"] = True
+    return format_user(update_user(db, user["id"], changes))
+
+
+@router.get("/summary")
+def profile_summary(user: dict = Depends(get_current_user)):
     """Derived profile: completion score, tags, ingredient rules, and ML feature vector."""
-    return profiling.build_summary(user)
+    return format_profile_summary(**profiling.build_summary(user))
 
 
 @router.delete("", status_code=status.HTTP_204_NO_CONTENT)
-def delete_account(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    if user.role == "admin":
+def delete_account(user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user["role"] == "admin":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Admin accounts cannot be deleted here.")
-    db.delete(user)
-    db.commit()
+    delete_user(db, user["id"])
