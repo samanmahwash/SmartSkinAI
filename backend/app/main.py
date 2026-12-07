@@ -7,11 +7,12 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import inspect, select, text
+from sqlalchemy import inspect, text
 
 from .config import settings
-from .database import Base, SessionLocal, engine
-from .models import User
+from .crud import admin_exists, create_user
+from .database import SessionLocal, engine, metadata
+from .models import users  # noqa: F401  (importing registers the table on `metadata`)
 from .routers import admin, auth, profile
 from .security import hash_password
 
@@ -30,35 +31,35 @@ def ensure_columns() -> None:
 
 def seed_admin() -> None:
     """Create the admin account from env vars if no admin exists yet."""
-    if not settings.admin_password:
+    if not settings["admin_password"]:
         return
     with SessionLocal() as db:
-        if db.scalar(select(User).where(User.role == "admin")):
+        if admin_exists(db):
             return
-        db.add(
-            User(
-                name="System Administrator",
-                email=settings.admin_email.lower(),
-                password_hash=hash_password(settings.admin_password),
-                role="admin",
-                email_verified=True,
-                skin_type="Normal",
-                sensitivity_level="Not sensitive",
-                age_range="26-35",
-                concerns=[],
-                skincare_goals=[],
-                routine_steps=[],
-                sensitivities=[],
-                preferences=[],
-                onboarding_completed=True,
-            )
+        create_user(
+            db,
+            {
+                "name": "System Administrator",
+                "email": settings["admin_email"].lower(),
+                "password_hash": hash_password(settings["admin_password"]),
+                "role": "admin",
+                "email_verified": True,
+                "skin_type": "Normal",
+                "sensitivity_level": "Not sensitive",
+                "age_range": "26-35",
+                "concerns": [],
+                "skincare_goals": [],
+                "routine_steps": [],
+                "sensitivities": [],
+                "preferences": [],
+                "onboarding_completed": True,
+            },
         )
-        db.commit()
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    Base.metadata.create_all(engine)
+    metadata.create_all(engine)
     ensure_columns()
     seed_admin()
     yield
@@ -68,7 +69,7 @@ app = FastAPI(title="SmartSkinAI API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins,
+    allow_origins=settings["cors_origins"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
