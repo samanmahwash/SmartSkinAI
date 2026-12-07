@@ -15,14 +15,14 @@ log = logging.getLogger("smartskin.email")
 
 
 def send_verification_email(to_email: str, name: str, link: str) -> None:
-    if not settings.smtp_host:
+    if not settings["smtp_host"]:
         print(f"\n[DEV] SMTP is not configured. Verification link for {to_email}:\n{link}\n", flush=True)
         return
 
-    hours = settings.verify_expire_hours
+    hours = settings["verify_expire_hours"]
     msg = EmailMessage()
     msg["Subject"] = "Verify your SmartSkinAI email"
-    msg["From"] = settings.mail_from or settings.smtp_user
+    msg["From"] = settings["mail_from"] or settings["smtp_user"]
     msg["To"] = to_email
     msg.set_content(
         f"Hi {name},\n\n"
@@ -44,16 +44,16 @@ def send_verification_email(to_email: str, name: str, link: str) -> None:
     )
 
     try:
-        if settings.smtp_port == 465:
-            with smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=20, context=ssl.create_default_context()) as s:
-                if settings.smtp_user:
-                    s.login(settings.smtp_user, settings.smtp_password)
+        if settings["smtp_port"] == 465:
+            with smtplib.SMTP_SSL(settings["smtp_host"], settings["smtp_port"], timeout=20, context=ssl.create_default_context()) as s:
+                if settings["smtp_user"]:
+                    s.login(settings["smtp_user"], settings["smtp_password"])
                 s.send_message(msg)
         else:
-            with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=20) as s:
+            with smtplib.SMTP(settings["smtp_host"], settings["smtp_port"], timeout=20) as s:
                 s.starttls(context=ssl.create_default_context())
-                if settings.smtp_user:
-                    s.login(settings.smtp_user, settings.smtp_password)
+                if settings["smtp_user"]:
+                    s.login(settings["smtp_user"], settings["smtp_password"])
                 s.send_message(msg)
     except Exception:
         # Never break registration because the mail server is down; the user can request a resend.
