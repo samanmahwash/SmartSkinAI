@@ -2,7 +2,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from .. import profiling
-from ..crud import all_users, get_user_by_id, list_users as find_users, update_user
+from ..crud import all_users, delete_user, get_user_by_id, list_users as find_users, update_user
 from ..database import get_db
 from ..deps import require_admin
 from ..schemas import format_admin_stats, format_user, format_user_list, validate_status
@@ -28,6 +28,21 @@ def get_user(user_id: str, db: Session = Depends(get_db)):
     if not user:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found.")
     return format_user(user)
+
+
+@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_user(user_id: str, admin: dict = Depends(require_admin), db: Session = Depends(get_db)):
+    user = get_user_by_id(db, user_id)
+    if not user:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found.")
+    if user["id"] == admin["id"]:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot delete your own account.")
+    if user["role"] == "admin":
+        admin_count = sum(1 for item in all_users(db) if item["role"] == "admin")
+        if admin_count <= 1:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "The last admin account cannot be deleted.")
+    delete_user(db, user_id)
+    return None
 
 
 @router.patch("/users/{user_id}/status")

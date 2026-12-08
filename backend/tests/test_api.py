@@ -339,6 +339,32 @@ def test_admin_cannot_deactivate_self(client, admin_headers):
     assert r.status_code == 400
 
 
+def test_admin_can_delete_user_without_changing_other_admin_workflows(client, user_token, admin_headers):
+    token, email = user_token
+    users = client.get("/api/admin/users", headers=admin_headers, params={"q": email}).json()
+    uid = users["items"][0]["id"]
+
+    deleted = client.delete(f"/api/admin/users/{uid}", headers=admin_headers)
+    assert deleted.status_code == 204
+    assert client.get(f"/api/admin/users/{uid}", headers=admin_headers).status_code == 404
+    assert client.post("/api/auth/login", json={"email": email, "password": "Password123"}).status_code == 401
+
+
+def test_admin_cannot_delete_self_or_missing_user(client, admin_headers):
+    me = client.get("/api/auth/me", headers=admin_headers).json()
+    own_delete = client.delete(f"/api/admin/users/{me['id']}", headers=admin_headers)
+    assert own_delete.status_code == 400
+
+    missing = client.delete("/api/admin/users/not-a-real-user", headers=admin_headers)
+    assert missing.status_code == 404
+
+
+def test_delete_user_requires_admin(client, user_token):
+    token, _ = user_token
+    assert client.delete("/api/admin/users/some-user", headers=_auth(token)).status_code == 403
+    assert client.delete("/api/admin/users/some-user").status_code == 401
+
+
 def test_delete_account(client, user_token):
     token, email = user_token
     assert client.delete("/api/profile", headers=_auth(token)).status_code == 204

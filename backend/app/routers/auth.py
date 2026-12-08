@@ -93,6 +93,54 @@ def _queue_registration_email(background: BackgroundTasks, pending: dict) -> boo
     return True
 
 
+@router.post("/google")
+def google_login(data: dict = Body(...), db: Session = Depends(get_db)):
+    """Verify a Google Identity Services ID token and issue the normal SmartSkinAI session."""
+    credential = data.get("credential") if isinstance(data, dict) else None
+    if not isinstance(credential, str) or not credential:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Google credential is required.")
+    client_id = settings.get("google_client_id")
+    if not client_id:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Google sign-in is not configured on the server.")
+    try:
+        from google.oauth2 import id_token
+        from google.auth.transport import requests as google_requests
+        claims = id_token.verify_oauth2_token(credential, google_requests.Request(), client_id)
+    except Exception as e:
+        print(f"[GOOGLE AUTH ERROR] {type(e).__name__}: {e}")
+        raise HTTPException(
+        status.HTTP_401_UNAUTHORIZED,
+        "Google sign-in could not be verified. Please try again."
+    )
+    email = str(claims.get("email", "")).lower().strip()
+    name = str(claims.get("name") or claims.get("given_name") or "Google User").strip()[:100]
+    if not email or claims.get("email_verified") is not True:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Google account email is not verified.")
+    user = get_user_by_email(db, email)
+    if user:
+        if not user["is_active"]:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "This account has been deactivated.")
+        # A Google-verified identity also verifies the matching existing account.
+        if not user.get("email_verified"):
+            user = update_user(db, user["id"], {"email_verified": True})
+    else:
+        try:
+            user = create_user(db, {
+                "name": name, "email": email,
+                "password_hash": hash_password(__import__("secrets").token_urlsafe(48)),
+                "role": "user", "email_verified": True, "is_active": True,
+                "skin_type": "Not sure", "sensitivity_level": "Unsure",
+                "age_range": "", "concerns": [], "skincare_goals": [],
+                "routine_steps": [], "sensitivities": [], "preferences": [],
+            })
+        except IntegrityError:
+            db.rollback()
+            user = get_user_by_email(db, email)
+            if not user:
+                raise HTTPException(status.HTTP_409_CONFLICT, "Could not create your account. Please try again.")
+    return _token_response(user)
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 def register(background: BackgroundTasks, data: dict = Body(...), db: Session = Depends(get_db)):
     body = validate_register(data)

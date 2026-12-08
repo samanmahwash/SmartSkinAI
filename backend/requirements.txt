@@ -10,3 +10,6 @@ pytest>=8.0
 PyMySQL>=1.1
 python-dotenv>=1.0
 pg8000>=1.31
+
+google-auth>=2.30
+requests>=2.31

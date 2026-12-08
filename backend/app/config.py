@@ -11,6 +11,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+# ---------- Configuration helpers ----------
+
 def split_values(value):
     """Split comma-separated values and remove empty entries."""
     return [item.strip() for item in value.split(",") if item.strip()]
@@ -50,6 +52,7 @@ def get_settings():
 
     return {
         "secret_key": secret_key,
+        "google_client_id": os.getenv("GOOGLE_CLIENT_ID", ""),
 
         # Database
         "database_url": os.getenv(
@@ -119,4 +122,5 @@ def get_settings():
     }
 
 
+# Load configuration once when the application starts.
 settings = get_settings()
