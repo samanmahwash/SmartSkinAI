@@ -24,7 +24,7 @@ export const ProfilePage: React.FC = () => {
   const { currentUser, updateProfile, logout } = useAuth();
 
   const [name, setName] = useState(currentUser?.name || '');
-  const [email, setEmail] = useState(currentUser?.email || '');
+  const [email] = useState(currentUser?.email || '');
   const [ageRange, setAgeRange] = useState(currentUser?.ageRange || '20-25');
   const [bio, setBio] = useState(currentUser?.bio || '');
   const [skinType, setSkinType] = useState<SkinType>(currentUser?.skinType || 'Combination');
@@ -42,6 +42,8 @@ export const ProfilePage: React.FC = () => {
 
   const [newSensitivity, setNewSensitivity] = useState('');
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Available options
   const availableConcerns = [
@@ -152,11 +154,14 @@ export const ProfilePage: React.FC = () => {
     createdAt: currentUser?.createdAt || '2026-09-10'
   });
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateProfile({
+    setSaving(true);
+    setSaveError(null);
+    setSaveSuccess(false);
+    // The email address is not sent: it cannot be changed from this page.
+    const result = await updateProfile({
       name: name.trim(),
-      email: email.trim(),
       ageRange,
       bio,
       skinType,
@@ -168,9 +173,14 @@ export const ProfilePage: React.FC = () => {
       preferences,
       notificationsEnabled
     });
+    setSaving(false);
 
-    setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 3500);
+    if (result.success) {
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 3500);
+    } else {
+      setSaveError(result.error || 'Your changes could not be saved. Please try again.');
+    }
   };
 
   const handleLogout = () => {
@@ -214,7 +224,13 @@ export const ProfilePage: React.FC = () => {
       {saveSuccess && (
         <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2.5 animate-in fade-in">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>Profile changes saved successfully to your SmartSkinAI session!</span>
+          <span>Profile changes saved to your account.</span>
+        </div>
+      )}
+      {saveError && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2.5 animate-in fade-in">
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>{saveError}</span>
         </div>
       )}
 
@@ -247,9 +263,12 @@ export const ProfilePage: React.FC = () => {
               <input
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F4EC]/60 border border-[#E6E0D5] text-xs text-[#29372D] focus:outline-none focus:border-[#748A70]"
+                readOnly
+                disabled
+                title="Your email address is your login and cannot be changed here"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#EFEAE0] border border-[#E6E0D5] text-xs text-[#777A70] cursor-not-allowed"
               />
+              <p className="text-[10px] text-[#777A70] mt-1">Your email is your login, so it cannot be changed here.</p>
             </div>
           </div>
 
@@ -499,10 +518,11 @@ export const ProfilePage: React.FC = () => {
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2">
           <button
             type="submit"
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-full bg-[#34483A] hover:bg-[#29372D] text-white text-xs sm:text-sm font-semibold shadow-md hover:shadow-lg transition-all cursor-pointer"
+            disabled={saving}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-full bg-[#34483A] hover:bg-[#29372D] text-white text-xs sm:text-sm font-semibold shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-70"
           >
             <Save className="w-4 h-4 text-[#DCC9AE]" />
-            <span>Save Profile Changes</span>
+            <span>{saving ? 'Saving...' : 'Save Profile Changes'}</span>
           </button>
 
           <button

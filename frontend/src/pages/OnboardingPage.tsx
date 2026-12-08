@@ -29,6 +29,8 @@ export const OnboardingPage: React.FC = () => {
   const { currentUser, updateProfile } = useAuth();
 
   const [step, setStep] = useState(1);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const totalSteps = 4;
 
   // Profiling state
@@ -233,8 +235,10 @@ export const OnboardingPage: React.FC = () => {
 
   const completionScore = calculateProfileCompletion(previewProfile);
 
-  const handleFinish = () => {
-    updateProfile({
+  const handleFinish = async () => {
+    setSaving(true);
+    setSaveError(null);
+    const result = await updateProfile({
       name: name.trim() || 'Skincare Explorer',
       ageRange,
       skinType,
@@ -246,7 +250,14 @@ export const OnboardingPage: React.FC = () => {
       preferences,
       onboardingCompleted: true
     });
-    navigate('/dashboard');
+    setSaving(false);
+
+    // Only continue once the server has really saved the profile
+    if (result.success) {
+      navigate('/dashboard');
+    } else {
+      setSaveError(result.error || 'Your profile could not be saved. Please try again.');
+    }
   };
 
   return (
@@ -742,6 +753,12 @@ export const OnboardingPage: React.FC = () => {
 
         </AnimatePresence>
 
+        {saveError && (
+          <div className="mt-6 p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+            {saveError}
+          </div>
+        )}
+
         {/* Navigation Buttons */}
         <div className="flex items-center justify-between pt-8 border-t border-[#E6E0D5] mt-6">
           {step > 1 ? (
@@ -776,9 +793,10 @@ export const OnboardingPage: React.FC = () => {
             <button
               type="button"
               onClick={handleFinish}
-              className="inline-flex items-center gap-2 px-7 py-3 rounded-full text-xs font-bold bg-[#748A70] text-white hover:bg-[#34483A] transition-colors shadow-sm cursor-pointer"
+              disabled={saving}
+              className="inline-flex items-center gap-2 px-7 py-3 rounded-full text-xs font-bold bg-[#748A70] text-white hover:bg-[#34483A] transition-colors shadow-sm cursor-pointer disabled:opacity-70"
             >
-              <span>Save Profile &amp; Go to Dashboard</span>
+              <span>{saving ? 'Saving...' : 'Save Profile & Go to Dashboard'}</span>
               <Check className="w-4 h-4" />
             </button>
           )}

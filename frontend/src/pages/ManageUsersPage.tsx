@@ -9,16 +9,23 @@ import {
   X, 
   UserCheck, 
   UserX,
+  Trash2,
   Calendar,
   Sparkles
 } from 'lucide-react';
-import { authService } from '../services/api';
+import { adminService } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { UserProfile, SkinType } from '../types';
 import { Modal } from '../components/common/Modal';
 import { DisclaimerNotice } from '../components/common/DisclaimerNotice';
 
 export const ManageUsersPage: React.FC = () => {
+  const { currentUser } = useAuth();
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [toggling, setToggling] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [skinTypeFilter, setSkinTypeFilter] = useState<string>('All');
   
@@ -28,29 +35,54 @@ export const ManageUsersPage: React.FC = () => {
   // Status toggle confirmation modal
   const [userToToggle, setUserToToggle] = useState<UserProfile | null>(null);
 
+  // Selected user for delete confirmation
+  const [userToDelete, setUserToDelete] = useState<UserProfile | null>(null);
+
   useEffect(() => {
     loadUsers();
   }, []);
 
-  const loadUsers = () => {
-    setUsers(authService.getAllUsers());
+  // Users are read from the database through the admin API
+  const loadUsers = async () => {
+    setLoading(true);
+    const res = await adminService.listUsers();
+    if (res.success) {
+      setUsers(res.users);
+      setError(null);
+    } else {
+      setError(res.error || 'Could not load users.');
+    }
+    setLoading(false);
   };
 
-  const handleToggleStatusConfirm = () => {
-    if (userToToggle) {
-      // In demonstration, we simply toggle active status or update user in state
-      const updated = users.map(u => {
-        if (u.id === userToToggle.id) {
-          return {
-            ...u,
-            notificationsEnabled: !u.notificationsEnabled // Used as demo active state toggle
-          };
-        }
-        return u;
-      });
-      setUsers(updated);
-      setUserToToggle(null);
+  // Activate / deactivate the account in the database
+  const handleToggleStatusConfirm = async () => {
+    if (!userToToggle) return;
+    setToggling(true);
+    const res = await adminService.setUserActive(userToToggle.id, userToToggle.isActive === false);
+    setToggling(false);
+    if (res.success && res.user) {
+      setUsers(users.map((u) => (u.id === res.user!.id ? res.user! : u)));
+      setError(null);
+    } else {
+      setError(res.error || 'Could not change the account status.');
     }
+    setUserToToggle(null);
+  };
+
+  const handleDeleteUserConfirm = async () => {
+    if (!userToDelete) return;
+    setDeleting(true);
+    const res = await adminService.deleteUser(userToDelete.id);
+    setDeleting(false);
+    if (res.success) {
+      setUsers((currentUsers) => currentUsers.filter((u) => u.id !== userToDelete.id));
+      if (selectedUser?.id === userToDelete.id) setSelectedUser(null);
+      setError(null);
+    } else {
+      setError(res.error || 'Could not delete the user.');
+    }
+    setUserToDelete(null);
   };
 
   const filteredUsers = users.filter((u) => {
@@ -78,6 +110,12 @@ export const ManageUsersPage: React.FC = () => {
           View user accounts and skin profiles.
         </p>
       </div>
+
+      {error && (
+        <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+          {error}
+        </div>
+      )}
 
       {/* Search and Filters */}
       <div className="bg-white rounded-3xl p-5 border border-[#E6E0D5] shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -117,6 +155,7 @@ export const ManageUsersPage: React.FC = () => {
                 <th className="py-3 px-4 font-semibold">Reported Skin Type</th>
                 <th className="py-3 px-4 font-semibold">Focus Concerns</th>
                 <th className="py-3 px-4 font-semibold">Onboarding Status</th>
+                <th className="py-3 px-4 font-semibold">Account</th>
                 <th className="py-3 px-4 font-semibold text-right">Actions</th>
               </tr>
             </thead>
@@ -160,6 +199,15 @@ export const ManageUsersPage: React.FC = () => {
                       {u.onboardingCompleted ? 'Completed' : 'Pending'}
                     </span>
                   </td>
+                  <td className="py-3 px-4">
+                    <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
+                      u.isActive === false
+                        ? 'text-rose-800 bg-rose-50'
+                        : 'text-emerald-800 bg-emerald-50'
+                    }`}>
+                      {u.isActive === false ? 'Deactivated' : 'Active'}
+                    </span>
+                  </td>
                   <td className="py-3 px-4 text-right space-x-1">
                     <button
                       type="button"
@@ -169,17 +217,39 @@ export const ManageUsersPage: React.FC = () => {
                     >
                       <Eye className="w-4 h-4" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setUserToToggle(u)}
-                      className="p-1.5 rounded-lg text-[#777A70] hover:text-amber-700 hover:bg-amber-50"
-                      title="Toggle Account Status"
-                    >
-                      <UserCheck className="w-4 h-4" />
-                    </button>
+                    {u.id !== currentUser?.id && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setUserToToggle(u)}
+                          className="p-1.5 rounded-lg text-[#777A70] hover:text-amber-700 hover:bg-amber-50"
+                          title={u.isActive === false ? 'Reactivate account' : 'Deactivate account'}
+                        >
+                          {u.isActive === false ? <UserCheck className="w-4 h-4" /> : <UserX className="w-4 h-4" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setUserToDelete(u)}
+                          className="p-1.5 rounded-lg text-[#777A70] hover:text-rose-700 hover:bg-rose-50"
+                          title="Delete user"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </>
+                    )}
                   </td>
                 </tr>
               ))}
+              {!loading && filteredUsers.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="py-6 px-4 text-center text-[#777A70]">No users found.</td>
+                </tr>
+              )}
+              {loading && (
+                <tr>
+                  <td colSpan={7} className="py-6 px-4 text-center text-[#777A70]">Loading users...</td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -218,6 +288,10 @@ export const ManageUsersPage: React.FC = () => {
               <div className="flex justify-between py-1 border-b border-[#E6E0D5]">
                 <span className="text-[#777A70]">Self-Reported Skin Type:</span>
                 <span className="font-semibold text-[#34483A]">{selectedUser.skinType}</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-[#E6E0D5]">
+                <span className="text-[#777A70]">Email Verified:</span>
+                <span className="font-semibold text-[#34483A]">{selectedUser.emailVerified === false ? 'No' : 'Yes'}</span>
               </div>
               <div className="flex justify-between py-1">
                 <span className="text-[#777A70]">Account Created:</span>
@@ -273,7 +347,8 @@ export const ManageUsersPage: React.FC = () => {
       >
         <div className="space-y-4 text-xs">
           <p className="text-[#777A70] leading-relaxed">
-            Are you sure you want to toggle the status for account <strong>{userToToggle?.name}</strong> ({userToToggle?.email})?
+            {userToToggle?.isActive === false ? 'Reactivate' : 'Deactivate'} the account for <strong>{userToToggle?.name}</strong> ({userToToggle?.email})?
+            {userToToggle?.isActive !== false && ' They will be signed out and will not be able to sign in until you reactivate it.'}
           </p>
           <div className="flex items-center justify-end gap-2 pt-2">
             <button
@@ -286,9 +361,42 @@ export const ManageUsersPage: React.FC = () => {
             <button
               type="button"
               onClick={handleToggleStatusConfirm}
-              className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#34483A] text-white hover:bg-[#29372D]"
+              disabled={toggling}
+              className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#34483A] text-white hover:bg-[#29372D] disabled:opacity-70"
             >
-              Confirm
+              {toggling ? 'Saving...' : 'Confirm'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Delete User Confirmation Modal */}
+      <Modal
+        isOpen={userToDelete !== null}
+        onClose={() => setUserToDelete(null)}
+        title="Confirm User Deletion"
+        maxWidth="sm"
+      >
+        <div className="space-y-4 text-xs">
+          <p className="text-[#777A70] leading-relaxed">
+            Are you sure you want to permanently delete <strong>{userToDelete?.name}</strong> ({userToDelete?.email})? This action cannot be undone.
+          </p>
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setUserToDelete(null)}
+              disabled={deleting}
+              className="px-4 py-2 rounded-xl text-xs font-semibold text-[#777A70] hover:bg-[#F2EEE5] disabled:opacity-70"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleDeleteUserConfirm}
+              disabled={deleting}
+              className="px-5 py-2 rounded-xl text-xs font-semibold bg-rose-700 text-white hover:bg-rose-800 disabled:opacity-70"
+            >
+              {deleting ? 'Deleting...' : 'Delete User'}
             </button>
           </div>
         </div>

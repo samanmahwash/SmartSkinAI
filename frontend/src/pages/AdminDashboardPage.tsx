@@ -14,7 +14,8 @@ import {
   BarChart3,
   Calendar
 } from 'lucide-react';
-import { authService, analysisService, productService, ingredientService, tipService } from '../services/api';
+import { adminService, analysisService, productService, ingredientService, tipService } from '../services/api';
+import { UserProfile } from '../types';
 import { DisclaimerNotice } from '../components/common/DisclaimerNotice';
 
 export const AdminDashboardPage: React.FC = () => {
@@ -23,9 +24,23 @@ export const AdminDashboardPage: React.FC = () => {
   const [productCount, setProductCount] = useState(0);
   const [ingredientCount, setIngredientCount] = useState(0);
   const [tipCount, setTipCount] = useState(0);
+  const [recentUsers, setRecentUsers] = useState<UserProfile[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    setUserCount(authService.getAllUsers().length);
+    // Users come from the database (through the admin API)
+    adminService.getStats().then((res) => {
+      if (res.success && res.stats) setUserCount(res.stats.totalUsers);
+      else setLoadError(res.error || 'Could not load user statistics.');
+    });
+    adminService.listUsers().then((res) => {
+      if (res.success) {
+        // Newest registrations first
+        const newest = [...res.users].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        setRecentUsers(newest.slice(0, 5));
+      }
+    });
+
     setAnalysisCount(analysisService.getAllRecords().length);
     setProductCount(productService.getAllProducts().length);
     setIngredientCount(ingredientService.getAllIngredients().length);
@@ -37,13 +52,6 @@ export const AdminDashboardPage: React.FC = () => {
     { label: 'Saved Analyses', value: analysisCount, icon: Camera, link: '/progress', color: 'text-emerald-700 bg-emerald-50' },
     { label: 'Shelf Products', value: productCount, icon: BarChart3, link: '/products', color: 'text-amber-700 bg-amber-50' },
     { label: 'Ingredient References', value: ingredientCount, icon: Database, link: '/admin/ingredients', color: 'text-[#748A70] bg-[#A8B99F]/20' },
-  ];
-
-  const recentLogs = [
-    { action: 'Ingredient Reference Updated', target: 'Niacinamide (Vitamin B3)', time: 'Today, 2:15 PM', status: 'Published' },
-    { action: 'System Tip Added', target: 'Patch Testing Guidelines', time: 'Yesterday', status: 'Active' },
-    { action: 'New User Registered', target: 'Zainab Fatima (usr_004)', time: 'Oct 14, 2026', status: 'Verified' },
-    { action: 'Reference Data Sync', target: 'CIR Expert Panel Compendium', time: 'Oct 10, 2026', status: 'Indexed' },
   ];
 
   return (
@@ -72,6 +80,12 @@ export const AdminDashboardPage: React.FC = () => {
           <ArrowRight className="w-3.5 h-3.5" />
         </Link>
       </div>
+
+      {loadError && (
+        <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+          {loadError}
+        </div>
+      )}
 
       {/* Stats Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -169,30 +183,39 @@ export const AdminDashboardPage: React.FC = () => {
       <div className="bg-white rounded-3xl p-6 sm:p-8 border border-[#E6E0D5] shadow-xs space-y-4">
         <div className="flex items-center justify-between pb-3 border-b border-[#E6E0D5]">
           <h3 className="font-serif text-base font-bold text-[#34483A]">
-            Recent Administrative Actions &amp; Audit Trail
+            Recently Registered Users
           </h3>
-          <span className="text-[11px] text-[#777A70]">Real-time System Audit</span>
+          <span className="text-[11px] text-[#777A70]">Live from the database</span>
         </div>
 
         <div className="overflow-x-auto rounded-2xl border border-[#E6E0D5]">
           <table className="w-full text-left text-xs">
             <thead className="bg-[#F2EEE5] text-[#34483A] border-b border-[#E6E0D5]">
               <tr>
-                <th className="py-2.5 px-3.5 font-semibold">Action</th>
-                <th className="py-2.5 px-3.5 font-semibold">Subject / Target</th>
-                <th className="py-2.5 px-3.5 font-semibold">Timestamp</th>
+                <th className="py-2.5 px-3.5 font-semibold">Name</th>
+                <th className="py-2.5 px-3.5 font-semibold">Email</th>
+                <th className="py-2.5 px-3.5 font-semibold">Registered</th>
                 <th className="py-2.5 px-3.5 font-semibold">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E6E0D5] bg-white">
-              {recentLogs.map((log, idx) => (
-                <tr key={idx} className="hover:bg-[#F7F4EC]/50">
-                  <td className="py-2.5 px-3.5 font-medium text-[#34483A]">{log.action}</td>
-                  <td className="py-2.5 px-3.5 text-[#777A70]">{log.target}</td>
-                  <td className="py-2.5 px-3.5 text-[#777A70]">{log.time}</td>
+              {recentUsers.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="py-4 px-3.5 text-center text-[#777A70]">No users to show yet.</td>
+                </tr>
+              )}
+              {recentUsers.map((u) => (
+                <tr key={u.id} className="hover:bg-[#F7F4EC]/50">
+                  <td className="py-2.5 px-3.5 font-medium text-[#34483A]">{u.name}</td>
+                  <td className="py-2.5 px-3.5 text-[#777A70]">{u.email}</td>
+                  <td className="py-2.5 px-3.5 text-[#777A70]">{u.createdAt}</td>
                   <td className="py-2.5 px-3.5">
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                      {log.status}
+                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                      u.isActive === false
+                        ? 'bg-rose-50 text-rose-800 border-rose-200'
+                        : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    }`}>
+                      {u.isActive === false ? 'Deactivated' : 'Active'}
                     </span>
                   </td>
                 </tr>

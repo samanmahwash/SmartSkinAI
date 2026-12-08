@@ -10,6 +10,7 @@ import { AdminRoute } from './components/common/AdminRoute';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 
 // Authenticated User Pages
 import { OnboardingPage } from './pages/OnboardingPage';
@@ -37,6 +38,7 @@ export function App() {
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
 
           {/* Protected Onboarding Route */}
           <Route element={<ProtectedRoute />}>

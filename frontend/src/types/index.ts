@@ -36,6 +36,9 @@ export interface UserProfile {
   notificationsEnabled: boolean;
   onboardingCompleted: boolean;
   createdAt: string;
+  // Set by the backend
+  isActive?: boolean;
+  emailVerified?: boolean;
 }
 
 export interface ZoneInsight {

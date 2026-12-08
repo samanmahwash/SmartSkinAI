@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
@@ -18,11 +18,14 @@ import {
 } from 'lucide-react';
 import { Logo } from '../components/common/Logo';
 import { useAuth } from '../context/AuthContext';
+import { authService } from '../services/api';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { login, loading } = useAuth();
+  const { login, googleLogin, loading } = useAuth();
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const googleButtonRef = useRef<HTMLDivElement>(null);
 
   const destination = (location.state as { from?: string })?.from || '/dashboard';
 
@@ -36,6 +39,8 @@ export const LoginPage: React.FC = () => {
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotSubmitted, setForgotSubmitted] = useState(false);
+  const [forgotSending, setForgotSending] = useState(false);
+  const [forgotError, setForgotError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,7 +58,7 @@ export const LoginPage: React.FC = () => {
     }
 
     setError(null);
-    const result = await login(cleanEmail, password);
+    const result = await login(cleanEmail, password, rememberMe);
 
     if (result.success && result.user) {
       // Role-based destination routing
@@ -74,18 +79,94 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const handleForgotSubmit = (e: React.FormEvent) => {
+  // Load Google's official Identity Services button into a real, visible DOM element.
+  // This avoids the detached-element fallback that caused the popup error.
+  useEffect(() => {
+    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
+    if (!clientId || !googleButtonRef.current) return;
+
+    let cancelled = false;
+    const renderGoogleButton = () => {
+      const googleWindow = window as Window & { google?: any };
+      if (cancelled || !googleWindow.google?.accounts?.id || !googleButtonRef.current) return;
+
+      googleWindow.google.accounts.id.initialize({
+        client_id: clientId,
+        callback: async (response: { credential?: string }) => {
+          if (!response.credential) {
+            setError('Google did not return an authentication credential. Please try again.');
+            return;
+          }
+          setError(null);
+          setGoogleLoading(true);
+          try {
+            const result = await googleLogin(response.credential, rememberMe);
+            if (!result.success || !result.user) {
+              setError(result.error || 'Google sign-in failed. Please try again.');
+              return;
+            }
+            if (result.user.role === 'admin') {
+              navigate(destination.startsWith('/admin') ? destination : '/admin', { replace: true });
+            } else if (!result.user.onboardingCompleted) {
+              navigate('/onboarding', { replace: true });
+            } else {
+              navigate(destination.startsWith('/admin') ? '/dashboard' : destination, { replace: true });
+            }
+          } catch (err) {
+            setError(err instanceof Error ? err.message : 'Google sign-in failed. Please try again.');
+          } finally {
+            setGoogleLoading(false);
+          }
+        },
+      });
+
+      googleWindow.google.accounts.id.renderButton(googleButtonRef.current, {
+        type: 'standard',
+        theme: 'outline',
+        size: 'large',
+        text: 'continue_with',
+        shape: 'rectangular',
+        width: 220,
+      });
+    };
+
+    const existing = document.querySelector<HTMLScriptElement>('script[data-google-identity]');
+    if ((window as Window & { google?: any }).google?.accounts?.id) {
+      renderGoogleButton();
+    } else if (existing) {
+      existing.addEventListener('load', renderGoogleButton, { once: true });
+    } else {
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      script.dataset.googleIdentity = 'true';
+      script.onload = renderGoogleButton;
+      script.onerror = () => setError('Could not load Google Sign-In. Check your internet connection and try again.');
+      document.head.appendChild(script);
+    }
+
+    return () => { cancelled = true; };
+  }, [googleLogin, rememberMe, navigate, destination]);
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!forgotEmail.trim()) return;
-    setForgotSubmitted(true);
-    setTimeout(() => {
-      // Reset after brief display
-      setTimeout(() => {
-        setShowForgotModal(false);
-        setForgotSubmitted(false);
-        setForgotEmail('');
-      }, 2000);
-    }, 1200);
+    if (!forgotEmail.trim() || forgotSending) return;
+    setForgotSending(true);
+    setForgotError(null);
+    const result = await authService.forgotPassword(forgotEmail.trim());
+    setForgotSending(false);
+    if (result.success) {
+      setForgotSubmitted(true);
+    } else {
+      setForgotError(result.message);
+    }
+  };
+
+  const closeForgotModal = () => {
+    setShowForgotModal(false);
+    setForgotSubmitted(false);
+    setForgotError(null);
   };
 
   return (
@@ -206,7 +287,18 @@ export const LoginPage: React.FC = () => {
                 <span>{error}</span>
               </motion.div>
             )}
-
+            {new URLSearchParams(location.search).get('reset') === '1' && !error && (
+              <div className="mb-5 p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Your password has been updated. Sign in with your new password.</span>
+              </div>
+            )}
+            {new URLSearchParams(location.search).get('verified') === '1' && !error && (
+              <div className="mb-5 p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Your email is verified. You can sign in now.</span>
+              </div>
+            )}
             {/* Authentication Form */}
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
@@ -235,6 +327,8 @@ export const LoginPage: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setForgotEmail(email);
+                      setForgotSubmitted(false);
+                      setForgotError(null);
                       setShowForgotModal(true);
                     }}
                     className="text-[11px] font-semibold text-[#748A70] hover:text-[#34483A] transition-colors cursor-pointer"
@@ -272,7 +366,7 @@ export const LoginPage: React.FC = () => {
                     onChange={(e) => setRememberMe(e.target.checked)}
                     className="w-4 h-4 rounded text-[#34483A] border-[#DCC9AE] focus:ring-[#748A70]"
                   />
-                  <span className="text-xs text-[#777A70]">Remember this device for 30 days</span>
+                  <span className="text-xs text-[#777A70]">Keep me signed in on this device</span>
                 </label>
               </div>
 
@@ -304,29 +398,14 @@ export const LoginPage: React.FC = () => {
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmail('sara@example.com');
-                    setPassword('Password123');
-                  }}
-                  className="py-2.5 px-4 rounded-xl border border-[#E6E0D5] hover:bg-[#F7F4EC] text-xs font-semibold text-[#34483A] flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  <svg className="w-4 h-4" viewBox="0 0 24 24">
-                    <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"/>
-                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"/>
-                    <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 10.04 0 12s.45 3.82 1.25 5.42l4.03-3.15z"/>
-                    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"/>
-                  </svg>
-                  <span>Google Account</span>
-                </button>
+                <div className="min-h-[42px] flex items-center justify-center overflow-hidden" aria-label="Continue with Google">
+                  <div ref={googleButtonRef} />
+                  {googleLoading && <span className="ml-2 text-xs text-[#777A70]">Connecting...</span>}
+                </div>
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setEmail('apple.user@icloud.com');
-                    setPassword('ApplePass123');
-                  }}
+                  onClick={() => setError('Apple sign-in is not available in this version. Please use your email and password.')}
                   className="py-2.5 px-4 rounded-xl border border-[#E6E0D5] hover:bg-[#F7F4EC] text-xs font-semibold text-[#34483A] flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <svg className="w-4 h-4 fill-current text-[#29372D]" viewBox="0 0 170 170">
@@ -377,7 +456,7 @@ export const LoginPage: React.FC = () => {
                   <Lock className="w-5 h-5 text-[#34483A]" />
                 </div>
                 <button
-                  onClick={() => setShowForgotModal(false)}
+                  onClick={closeForgotModal}
                   className="w-8 h-8 rounded-full bg-[#F7F4EC] flex items-center justify-center text-[#777A70] hover:text-[#34483A] transition-colors"
                 >
                   <X className="w-4 h-4" />
@@ -389,14 +468,14 @@ export const LoginPage: React.FC = () => {
                   Reset Your Password
                 </h3>
                 <p className="text-xs text-[#777A70] mt-1 font-light leading-relaxed">
-                  Enter your email to reset your password.
+                  Enter your account email and we will send you a link to choose a new password.
                 </p>
               </div>
 
               {forgotSubmitted ? (
                 <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2.5">
                   <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                  <span>Password reset instructions have been sent to <strong>{forgotEmail}</strong>.</span>
+                  <span>If an account exists for <strong>{forgotEmail}</strong>, a reset link is on its way. Check your inbox and spam folder. The link is valid for 1 hour.</span>
                 </div>
               ) : (
                 <form onSubmit={handleForgotSubmit} className="space-y-4">
@@ -413,12 +492,19 @@ export const LoginPage: React.FC = () => {
                       className="w-full px-4 py-2.5 rounded-xl bg-[#F7F4EC]/60 border border-[#E6E0D5] text-xs text-[#29372D] focus:outline-none focus:border-[#748A70]"
                     />
                   </div>
+                  {forgotError && (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span>{forgotError}</span>
+                    </div>
+                  )}
                   <button
                     type="submit"
-                    className="w-full py-3 rounded-full bg-[#34483A] hover:bg-[#29372D] text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                    disabled={forgotSending}
+                    className="w-full py-3 rounded-full bg-[#34483A] hover:bg-[#29372D] text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-70"
                   >
                     <Send className="w-3.5 h-3.5 text-[#DCC9AE]" />
-                    <span>Send Password Reset Instructions</span>
+                    <span>{forgotSending ? 'Sending...' : 'Send Password Reset Link'}</span>
                   </button>
                 </form>
               )}
