@@ -342,6 +342,15 @@ def validate_onboarding(data):
         "sensitivity_level": sensitivity_level,
     }
 
+    # The wizard also lets the user correct their name.
+    if "name" in data:
+        output["name"] = validate_string(
+            get_field(data, "name"),
+            "name",
+            minimum=1,
+            maximum=100,
+        )
+
     for field in LIST_FIELDS:
         value = get_field(data, field, [])
 
@@ -360,6 +369,34 @@ def validate_resend_verification(data):
 
     return {
         "email": validate_email(get_field(data, "email")),
+    }
+
+
+def validate_forgot_password(data):
+    """Validate forgot-password input."""
+    if not isinstance(data, dict):
+        raise_validation_error("body", "Request body must be an object")
+
+    return {
+        "email": validate_email(get_field(data, "email")),
+    }
+
+
+def validate_reset_password(data):
+    """Validate reset-password input (token from the email + the new password)."""
+    if not isinstance(data, dict):
+        raise_validation_error("body", "Request body must be an object")
+
+    return {
+        "token": validate_string(
+            get_field(data, "token"),
+            "token",
+            maximum=2000,
+        ),
+        "new_password": validate_new_password(
+            get_field(data, "new_password"),
+            "new_password",
+        ),
     }
 
 

@@ -11,8 +11,6 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
-# ---------- Configuration helpers ----------
-
 def split_values(value):
     """Split comma-separated values and remove empty entries."""
     return [item.strip() for item in value.split(",") if item.strip()]
@@ -101,6 +99,11 @@ def get_settings():
             "SMARTSKIN_VERIFY_EXPIRE_HOURS", 24
         ),
 
+        # Password reset link lifetime
+        "reset_expire_minutes": get_int(
+            "SMARTSKIN_RESET_EXPIRE_MINUTES", 60
+        ),
+
         # SMTP
         "smtp_host": os.getenv("SMARTSKIN_SMTP_HOST", ""),
         "smtp_port": get_int("SMARTSKIN_SMTP_PORT", 587),
@@ -116,5 +119,4 @@ def get_settings():
     }
 
 
-# Load configuration once when the application starts.
 settings = get_settings()

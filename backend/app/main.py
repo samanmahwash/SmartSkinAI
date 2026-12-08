@@ -59,6 +59,12 @@ def seed_admin() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    print(
+        f"[STARTUP] database: {engine.url.render_as_string(hide_password=True)} | "
+        f"email verification required: {settings['require_email_verification']} | "
+        f"SMTP host: {settings['smtp_host'] or '(not set - links are printed here)'}",
+        flush=True,
+    )
     metadata.create_all(engine)
     ensure_columns()
     seed_admin()

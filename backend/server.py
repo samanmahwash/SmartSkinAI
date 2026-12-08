@@ -109,6 +109,13 @@ def check_packages() -> None:
             print("[server] MySQL is selected but the driver is missing.")
             print("[server] Install it with:  python -m pip install pymysql cryptography")
             sys.exit(1)
+    if "+pg8000" in os.environ.get("SMARTSKIN_DATABASE_URL", ""):
+        try:
+            __import__("pg8000")
+        except ImportError:
+            print("[server] PostgreSQL is selected but the driver is missing.")
+            print("[server] Install it with:  python -m pip install pg8000")
+            sys.exit(1)
 
 
 def check_database() -> None:

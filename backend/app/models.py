@@ -14,6 +14,10 @@ def new_id():
     return f"usr_{uuid.uuid4().hex[:12]}"
 
 
+def new_pending_id():
+    return f"pnd_{uuid.uuid4().hex[:12]}"
+
+
 def now():
     return datetime.now(timezone.utc)
 
@@ -46,4 +50,21 @@ users = Table(
 
     Column("created_at", DateTime(timezone=True), default=now),
     Column("updated_at", DateTime(timezone=True), default=now, onupdate=now)
+)
+
+
+# Sign-ups waiting for their email link. A real row in `users` is only created
+# once the link is opened, so unverified sign-ups never become accounts.
+pending_registrations = Table(
+    "pending_registrations",
+    metadata,
+
+    Column("id", String(32), primary_key=True, default=new_pending_id),
+    Column("email", String(254), unique=True, index=True, nullable=False),
+    Column("name", String(100), nullable=False),
+    Column("password_hash", String(100), nullable=False),
+    Column("skin_type", String(20), nullable=False),
+    Column("sensitivity_level", String(20), nullable=True),
+
+    Column("created_at", DateTime(timezone=True), default=now),
 )

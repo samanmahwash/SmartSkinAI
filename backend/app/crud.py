@@ -4,9 +4,14 @@ Every function takes a SQLAlchemy session and returns plain dicts (or None),
 never ORM objects.
 """
 
+from datetime import datetime, timedelta, timezone
+
 from sqlalchemy import delete, func, insert, or_, select, update
 
-from .models import users
+from .models import pending_registrations, users
+
+"""Sign-ups that were never confirmed are removed after this many days."""
+PENDING_MAX_AGE_DAYS = 7
 
 
 def row_to_dict(row):
@@ -25,7 +30,7 @@ def get_user_by_id(db, user_id):
 
 def get_user_by_email(db, email):
     row = db.execute(
-        select(users).where(users.c.email == email.lower())
+        select(users).where(users.c.email == (email or "").lower())
     ).mappings().first()
     return row_to_dict(row)
 
@@ -87,3 +92,50 @@ def list_users(db, q=None, role=None, skip=0, limit=50):
 def all_users(db):
     rows = db.execute(select(users)).mappings().all()
     return [dict(r) for r in rows]
+
+
+# ---------- Pending (unverified) registrations ----------
+
+def get_pending_by_id(db, pending_id):
+    if not pending_id:
+        return None
+    row = db.execute(
+        select(pending_registrations).where(pending_registrations.c.id == pending_id)
+    ).mappings().first()
+    return row_to_dict(row)
+
+
+def get_pending_by_email(db, email):
+    row = db.execute(
+        select(pending_registrations).where(
+            pending_registrations.c.email == (email or "").lower()
+        )
+    ).mappings().first()
+    return row_to_dict(row)
+
+
+def save_pending(db, values):
+    """Store a sign-up waiting for verification (replaces an older one for the same email)."""
+    db.execute(
+        delete(pending_registrations).where(
+            pending_registrations.c.email == values["email"]
+        )
+    )
+    result = db.execute(insert(pending_registrations).values(**values))
+    db.commit()
+    return get_pending_by_id(db, result.inserted_primary_key[0])
+
+
+def delete_pending(db, pending_id):
+    db.execute(
+        delete(pending_registrations).where(pending_registrations.c.id == pending_id)
+    )
+    db.commit()
+
+
+def purge_expired_pending(db):
+    cutoff = datetime.now(timezone.utc) - timedelta(days=PENDING_MAX_AGE_DAYS)
+    db.execute(
+        delete(pending_registrations).where(pending_registrations.c.created_at < cutoff)
+    )
+    db.commit()

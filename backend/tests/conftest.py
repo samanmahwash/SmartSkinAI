@@ -46,18 +46,31 @@ def admin_headers(client):
     return _auth(r.json()["accessToken"])
 
 
-SENT: list[dict] = []
+SENT: list[dict] = []        # verification emails
+RESET_SENT: list[dict] = []  # password-reset emails
 
 
 @pytest.fixture(autouse=True)
 def capture_emails(monkeypatch):
-    """Replace the real email sender; keep (to, link) so tests can click the link."""
+    """Replace the real email senders; keep (to, link) so tests can click the link.
+    The fakes return True, like the real ones do when an email was sent."""
+    import app.routers.auth as auth_router
+
     SENT.clear()
+    RESET_SENT.clear()
+    auth_router._last_sent.clear()
     monkeypatch.setattr("app.routers.auth.RESEND_COOLDOWN_SECONDS", 0)
-    monkeypatch.setattr(
-        "app.routers.auth.send_verification_email",
-        lambda to, name, link: SENT.append({"to": to, "name": name, "link": link}),
-    )
+
+    def fake_verification(to, name, link):
+        SENT.append({"to": to, "name": name, "link": link})
+        return True
+
+    def fake_reset(to, name, link):
+        RESET_SENT.append({"to": to, "name": name, "link": link})
+        return True
+
+    monkeypatch.setattr("app.routers.auth.send_verification_email", fake_verification)
+    monkeypatch.setattr("app.routers.auth.send_password_reset_email", fake_reset)
     yield
 
 
