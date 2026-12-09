@@ -77,6 +77,9 @@ function tokenStore(): Storage | null {
 function getToken(): string | null {
   return tokenStore()?.getItem(KEYS.TOKEN) ?? null;
 }
+export function getAccessToken(): string | null {
+  return getToken();
+}
 
 function clearSession(): void {
   for (const store of [localStorage, sessionStorage]) {
