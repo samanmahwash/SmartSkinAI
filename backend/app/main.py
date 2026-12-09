@@ -13,7 +13,8 @@ from .config import settings
 from .crud import admin_exists, create_user
 from .database import SessionLocal, engine, metadata
 from .models import users  # noqa: F401  (importing registers the table on `metadata`)
-from .routers import admin, auth, profile
+from .routers import admin, auth, face_validation, profile
+from .model_service import load_model
 from .security import hash_password
 
 
@@ -68,6 +69,9 @@ async def lifespan(_: FastAPI):
     metadata.create_all(engine)
     ensure_columns()
     seed_admin()
+
+    load_model()
+
     yield
 
 
@@ -84,6 +88,7 @@ api = APIRouter(prefix="/api")
 api.include_router(auth.router)
 api.include_router(profile.router)
 api.include_router(admin.router)
+api.include_router(face_validation.router)
 app.include_router(api)
 
 
